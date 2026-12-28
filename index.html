@@ -5,46 +5,54 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MathNotes</title>
 
-  <!-- KaTeX (CDN HTTPS) -->
+  <!-- Styles de l'application -->
+  <link rel="stylesheet" href="style.css" />
+
+  <!-- KaTeX (rendu mathématique) -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 
-  <!-- Marked (Markdown -> HTML) -->
-  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <!-- Marked (rendu Markdown) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 
-  <link rel="stylesheet" href="style.css" />
+  <!-- Logique de l'application -->
+  <script defer src="app.js"></script>
 </head>
 <body>
   <div class="app" id="app">
     <header class="topbar">
       <div class="topbar-left">
-        <button id="toggleSidebar" class="btn ghost" title="Afficher/masquer les notes">☰</button>
+        <button id="toggleSidebar" class="btn ghost" type="button" title="Afficher ou masquer les notes">☰</button>
         <span class="brand">√x MathNotes</span>
         <span class="sep">/</span>
         <input id="noteTitle" class="title-input" type="text" placeholder="Titre de la note" />
       </div>
+
       <div class="topbar-center">
         <span id="saveStatus" class="status">Sauvegardé</span>
       </div>
+
       <div class="topbar-right">
-        <div class="segmented">
-          <button data-mode="editor" class="seg-btn">Éditeur</button>
-          <button data-mode="split" class="seg-btn active">Partagé</button>
-          <button data-mode="preview" class="seg-btn">Aperçu</button>
+        <div class="segmented" role="group" aria-label="Mode d'affichage">
+          <button data-mode="editor" class="seg-btn" type="button">Éditeur</button>
+          <button data-mode="split" class="seg-btn active" type="button">Partagé</button>
+          <button data-mode="preview" class="seg-btn" type="button">Aperçu</button>
         </div>
+
         <label class="btn" title="Importer un fichier .md">
           Importer
           <input id="importMd" type="file" accept=".md,.txt" hidden />
         </label>
-        <button id="exportMd" class="btn primary">↓ .md</button>
-        <button id="themeToggle" class="btn ghost" title="Mode sombre / clair">☾</button>
+
+        <button id="exportMd" class="btn primary" type="button">↓ .md</button>
+        <button id="themeToggle" class="btn ghost" type="button" title="Mode sombre / clair">☾</button>
       </div>
     </header>
 
     <div class="workspace">
-      <aside id="sidebar" class="sidebar">
-        <button id="newNote" class="btn primary full">+ Nouvelle note</button>
+      <aside id="sidebar" class="sidebar" aria-label="Liste des notes">
+        <button id="newNote" class="btn primary full" type="button">+ Nouvelle note</button>
         <input id="searchNotes" class="search" type="search" placeholder="Rechercher une note..." />
         <ul id="noteList" class="note-list"></ul>
         <div class="sidebar-footer">
@@ -54,21 +62,21 @@
       </aside>
 
       <main class="panes mode-split" id="panes">
-        <section class="editor-pane">
-          <div class="toolbar">
-            <button data-insert="**texte**" title="Gras">B</button>
-            <button data-insert="*texte*" title="Italique">I</button>
-            <button data-insert="## " title="Titre">H</button>
-            <button data-insert="$x$" title="Formule inline">$x$</button>
-            <button data-insert="$$\n\n$$" title="Bloc mathématique">$$x$$</button>
-            <button data-insert="- " title="Liste">•</button>
-            <button data-insert="`code`" title="Code">&lt;/&gt;</button>
-            <button data-insert="> " title="Citation">“”</button>
+        <section class="editor-pane" aria-label="Éditeur">
+          <div class="toolbar" role="toolbar" aria-label="Outils de mise en forme">
+            <button type="button" data-insert="**texte**" title="Gras">B</button>
+            <button type="button" data-insert="*texte*" title="Italique">I</button>
+            <button type="button" data-insert="## " title="Titre">H</button>
+            <button type="button" data-insert="$x$" title="Formule inline">$x$</button>
+            <button type="button" data-insert="$$\n\n$$" title="Bloc mathématique">$$x$$</button>
+            <button type="button" data-insert="- " title="Liste">•</button>
+            <button type="button" data-insert="`code`" title="Code">&lt;/&gt;</button>
+            <button type="button" data-insert="> " title="Citation">“”</button>
           </div>
           <textarea id="editor" spellcheck="false" placeholder="Écris ton cours en Markdown + KaTeX..."></textarea>
         </section>
 
-        <section class="preview-pane">
+        <section class="preview-pane" aria-label="Aperçu en direct">
           <div class="preview-header">
             <span>◉ Aperçu en direct</span>
             <span id="wordCount">0 mot</span>
@@ -78,7 +86,5 @@
       </main>
     </div>
   </div>
-
-  <script src="app.js"></script>
 </body>
 </html>
