@@ -245,7 +245,6 @@ body,
   display: none;
 }
 
-/* Bouton + Nouvelle note : plus bas, plus large, proportions compactes */
 .new-note-btn {
   height: 32px;
   padding: 0 12px;
@@ -363,6 +362,11 @@ body,
   background: var(--surface);
 }
 
+.editor-pane.drag-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+
 .preview-pane {
   flex: 1 1 auto;
   min-width: 160px;
@@ -463,14 +467,54 @@ body.resizing-panes * {
   background: var(--border);
   margin: 0 3px;
 }
-.markdown-body img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  margin: 12px 0;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+
+/* Bande de vignettes d'images (IndexedDB) */
+.image-strip {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow-x: auto;
+  flex-shrink: 0;
 }
+
+.img-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.img-chip img {
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.img-chip .img-del {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.img-chip .img-del:hover {
+  color: #dc2626;
+}
+
 #editor {
   flex: 1;
   width: 100%;
@@ -545,6 +589,15 @@ body.resizing-panes * {
 .markdown-body h3 {
   font-size: 14px;
   color: var(--accent);
+}
+
+.markdown-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
 }
 
 .markdown-body p,
