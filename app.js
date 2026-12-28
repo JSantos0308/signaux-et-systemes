@@ -1,5 +1,6 @@
 const STORAGE_KEY = "mathnotes_notes_v3";
 const THEME_KEY = "mathnotes_theme_v1";
+const SPLIT_KEY = "mathnotes_split_v1";
 
 function createEmptyNote() {
   return {
@@ -23,6 +24,7 @@ const els = {
   noteList: document.getElementById("noteList"),
   noteCount: document.getElementById("noteCount"),
   panes: document.getElementById("panes"),
+  splitter: document.getElementById("splitter"),
   editor: document.getElementById("editor"),
   preview: document.getElementById("preview"),
   wordCount: document.getElementById("wordCount")
@@ -31,6 +33,7 @@ const els = {
 let notes = loadNotes();
 let activeId = notes[0].id;
 let saveTimer = null;
+let previewSelection = null;
 
 function loadNotes() {
   try {
@@ -98,6 +101,7 @@ function renderSidebar() {
     `;
     li.onclick = () => {
       activeId = n.id;
+      previewSelection = null;
       syncEditor();
       renderSidebar();
     };
@@ -139,6 +143,116 @@ function onEdit() {
   scheduleSave();
 }
 
+// Sélection dans l'aperçu -> remplacement dans l'éditeur
+function capturePreviewSelection() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+
+  const range = sel.getRangeAt(0);
+  if (!els.preview.contains(range.commonAncestorContainer)) return;
+
+  const text = sel.toString().trim();
+  if (!text) return;
+
+  const beforeRange = document.createRange();
+  beforeRange.selectNodeContents(els.preview);
+  beforeRange.setEnd(range.startContainer, range.startOffset);
+  const approxOffset = beforeRange.toString().length;
+
+  previewSelection = { text, approxOffset };
+}
+
+els.preview.addEventListener("mouseup", capturePreviewSelection);
+els.preview.addEventListener("keyup", capturePreviewSelection);
+
+function findEditorRangeForSelection(editorText, selInfo) {
+  if (!selInfo || !selInfo.text) return null;
+
+  const target = selInfo.text;
+  const indices = [];
+  let pos = editorText.indexOf(target);
+
+  while (pos !== -1) {
+    indices.push(pos);
+    pos = editorText.indexOf(target, pos + 1);
+  }
+
+  if (indices.length === 0) return null;
+  if (indices.length === 1) {
+    return { start: indices[0], end: indices[0] + target.length };
+  }
+
+  let bestStart = indices[0];
+  let bestDiff = Math.abs(indices[0] - selInfo.approxOffset);
+
+  for (const idx of indices) {
+    const diff = Math.abs(idx - selInfo.approxOffset);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestStart = idx;
+    }
+  }
+
+  return { start: bestStart, end: bestStart + target.length };
+}
+
+function wrapWithTemplate(template, selectedWord) {
+  if (template.includes("code")) return template.replace("code", selectedWord);
+  if (template.includes("texte")) return template.replace("texte", selectedWord);
+  if (template === "$x$") return `$${selectedWord}$`;
+  if (template === "$$\n\n$$") return `$$\n${selectedWord}\n$$`;
+  return template + selectedWord;
+}
+
+// Séparateur redimensionnable horizontalement
+function setSplitRatio(ratio) {
+  const clamped = Math.max(0.18, Math.min(0.82, ratio));
+  document.documentElement.style.setProperty("--split-ratio", String(clamped));
+  try {
+    localStorage.setItem(SPLIT_KEY, String(clamped));
+  } catch (_) {}
+}
+
+function initSplitRatio() {
+  try {
+    const saved = parseFloat(localStorage.getItem(SPLIT_KEY));
+    if (!Number.isNaN(saved)) setSplitRatio(saved);
+  } catch (_) {}
+}
+
+let isDraggingSplit = false;
+
+els.splitter.addEventListener("pointerdown", e => {
+  if (!els.panes.classList.contains("mode-split")) return;
+  isDraggingSplit = true;
+  els.splitter.setPointerCapture(e.pointerId);
+  els.splitter.classList.add("dragging");
+  document.body.classList.add("resizing-panes");
+});
+
+els.splitter.addEventListener("pointermove", e => {
+  if (!isDraggingSplit) return;
+  const rect = els.panes.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  const ratio = (e.clientX - rect.left) / rect.width;
+  setSplitRatio(ratio);
+});
+
+function stopSplitDrag(e) {
+  if (!isDraggingSplit) return;
+  isDraggingSplit = false;
+  els.splitter.classList.remove("dragging");
+  document.body.classList.remove("resizing-panes");
+  if (e && els.splitter.hasPointerCapture(e.pointerId)) {
+    els.splitter.releasePointerCapture(e.pointerId);
+  }
+}
+
+els.splitter.addEventListener("pointerup", stopSplitDrag);
+els.splitter.addEventListener("pointercancel", stopSplitDrag);
+els.splitter.addEventListener("dblclick", () => setSplitRatio(0.5));
+
+// Événements principaux
 window.addEventListener("beforeunload", () => {
   clearTimeout(saveTimer);
   saveNotes();
@@ -153,6 +267,7 @@ els.newNote.addEventListener("click", () => {
   const note = createEmptyNote();
   notes.unshift(note);
   activeId = note.id;
+  previewSelection = null;
   saveNotes();
   syncEditor();
   renderSidebar();
@@ -169,9 +284,25 @@ document.querySelectorAll(".seg-btn").forEach(btn => {
 document.querySelectorAll(".toolbar button").forEach(btn => {
   btn.addEventListener("click", () => {
     const tpl = btn.dataset.insert;
+
+    if (previewSelection) {
+      const match = findEditorRangeForSelection(els.editor.value, previewSelection);
+      if (match) {
+        const replacement = wrapWithTemplate(tpl, previewSelection.text);
+        els.editor.setRangeText(replacement, match.start, match.end, "end");
+        previewSelection = null;
+        window.getSelection()?.removeAllRanges();
+        onEdit();
+        els.editor.focus();
+        return;
+      }
+    }
+
     const start = els.editor.selectionStart;
     const end = els.editor.selectionEnd;
-    els.editor.setRangeText(tpl, start, end, "end");
+    const selected = els.editor.value.slice(start, end);
+    const replacement = selected ? wrapWithTemplate(tpl, selected) : tpl;
+    els.editor.setRangeText(replacement, start, end, "end");
     onEdit();
     els.editor.focus();
   });
@@ -200,6 +331,7 @@ els.importMd.addEventListener("change", async e => {
   };
   notes.unshift(note);
   activeId = note.id;
+  previewSelection = null;
   saveNotes();
   syncEditor();
   renderSidebar();
@@ -219,9 +351,6 @@ try {
 } catch (_) {}
 applyTheme(savedTheme);
 
-els.themeToggle.addEventListener("click", () => {
-  applyTheme(!document.documentElement.classList.contains("dark"));
-});
-
+initSplitRatio();
 syncEditor();
 renderSidebar();
