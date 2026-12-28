@@ -367,3 +367,17 @@ body,
 .markdown-body .katex {
   max-width: 100%;
 }
+/* Couleur bleue pour les titres de section dans l'aperçu */
+.markdown-body h1,
+.markdown-body h2 {
+  color: #2563eb;
+}
+
+.markdown-body h3 {
+  color: var(--accent);
+}
+
+:root.dark .markdown-body h1,
+:root.dark .markdown-body h2 {
+  color: #60a5fa;
+}
