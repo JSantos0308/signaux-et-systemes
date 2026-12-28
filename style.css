@@ -463,7 +463,14 @@ body.resizing-panes * {
   background: var(--border);
   margin: 0 3px;
 }
-
+.markdown-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
 #editor {
   flex: 1;
   width: 100%;
