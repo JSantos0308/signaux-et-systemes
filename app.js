@@ -10,7 +10,20 @@ function createEmptyNote() {
     content: ""
   };
 }
-
+const copyMdBtn = document.getElementById("copyMd");
+if (copyMdBtn) {
+  copyMdBtn.addEventListener("click", async () => {
+    const note = getActiveNote();
+    try {
+      await navigator.clipboard.writeText(note.content);
+      const prev = els.saveStatus.textContent;
+      els.saveStatus.textContent = "Copié !";
+      setTimeout(() => {
+        els.saveStatus.textContent = prev;
+      }, 1200);
+    } catch (_) {}
+  });
+}
 const els = {
   sidebar: document.getElementById("sidebar"),
   toggleSidebar: document.getElementById("toggleSidebar"),
