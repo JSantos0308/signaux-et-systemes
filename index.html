@@ -62,7 +62,7 @@
       </aside>
 
       <main class="panes mode-split" id="panes">
-        <section class="editor-pane" aria-label="Éditeur">
+        <section class="editor-pane" id="editorPane" aria-label="Éditeur">
           <div class="toolbar" role="toolbar" aria-label="Outils de mise en forme">
             <button type="button" data-insert="**texte**" title="Gras">B</button>
             <button type="button" data-insert="*texte*" title="Italique">I</button>
@@ -76,7 +76,16 @@
           <textarea id="editor" spellcheck="false" placeholder="Écris ton cours en Markdown + KaTeX..."></textarea>
         </section>
 
-        <section class="preview-pane" aria-label="Aperçu en direct">
+        <div
+          id="splitter"
+          class="splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Redimensionner l'éditeur et l'aperçu"
+          title="Glisser pour redimensionner (double-clic pour 50/50)"
+        ></div>
+
+        <section class="preview-pane" id="previewPane" aria-label="Aperçu en direct">
           <div class="preview-header">
             <span>◉ Aperçu en direct</span>
             <span id="wordCount">0 mot</span>
