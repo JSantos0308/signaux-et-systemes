@@ -124,9 +124,13 @@
             <button type="button" data-insert="- " title="Liste">☰</button>
             <button type="button" data-insert="`code`" title="Code">&lt;/&gt;</button>
             <button type="button" data-insert="> " title="Citation">“”</button>
-            <button type="button" data-insert="![schéma](images/schema.png)" title="Image">Img</button>
+            <button type="button" id="addImgBtn" title="Ajouter une image (ou Ctrl+V / glisser-déposer)">Img</button>
+            <input type="file" id="imgInput" accept="image/*" hidden />
           </div>
-          <textarea id="editor" spellcheck="false" placeholder="Écris ton cours en Markdown + KaTeX..."></textarea>
+
+          <div id="imageStrip" class="image-strip" aria-label="Images de la note"></div>
+
+          <textarea id="editor" spellcheck="false" placeholder="Écris ton cours en Markdown + KaTeX... (Ctrl+V ou glisser-déposer pour ajouter une image)"></textarea>
         </section>
 
         <div
