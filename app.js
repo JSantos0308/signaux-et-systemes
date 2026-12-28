@@ -1,35 +1,26 @@
 const STORAGE_KEY = "mathnotes_notes_v3";
 const THEME_KEY = "mathnotes_theme_v1";
 const SPLIT_KEY = "mathnotes_split_v1";
+const DB_NAME = "mathnotes_images_db";
+const DB_STORE = "images";
 
 function createEmptyNote() {
   return {
     id: "note-" + Date.now(),
     title: "Nouvelle note",
     updatedAt: new Date().toISOString(),
-    content: ""
+    content: "",
+    imageIds: []
   };
 }
-const copyMdBtn = document.getElementById("copyMd");
-if (copyMdBtn) {
-  copyMdBtn.addEventListener("click", async () => {
-    const note = getActiveNote();
-    try {
-      await navigator.clipboard.writeText(note.content);
-      const prev = els.saveStatus.textContent;
-      els.saveStatus.textContent = "Copié !";
-      setTimeout(() => {
-        els.saveStatus.textContent = prev;
-      }, 1200);
-    } catch (_) {}
-  });
-}
+
 const els = {
   sidebar: document.getElementById("sidebar"),
   toggleSidebar: document.getElementById("toggleSidebar"),
   noteTitle: document.getElementById("noteTitle"),
   saveStatus: document.getElementById("saveStatus"),
   importMd: document.getElementById("importMd"),
+  copyMd: document.getElementById("copyMd"),
   exportMd: document.getElementById("exportMd"),
   themeToggle: document.getElementById("themeToggle"),
   newNote: document.getElementById("newNote"),
@@ -37,8 +28,12 @@ const els = {
   noteList: document.getElementById("noteList"),
   noteCount: document.getElementById("noteCount"),
   panes: document.getElementById("panes"),
+  editorPane: document.getElementById("editorPane"),
   splitter: document.getElementById("splitter"),
   editor: document.getElementById("editor"),
+  imageStrip: document.getElementById("imageStrip"),
+  addImgBtn: document.getElementById("addImgBtn"),
+  imgInput: document.getElementById("imgInput"),
   preview: document.getElementById("preview"),
   wordCount: document.getElementById("wordCount")
 };
@@ -47,11 +42,111 @@ let notes = loadNotes();
 let activeId = notes[0].id;
 let saveTimer = null;
 let previewSelection = null;
+let dbPromise = null;
+const imageCache = new Map(); // id -> dataURL
 
+/* ---------------- IndexedDB pour les images ---------------- */
+function openImageDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(DB_STORE)) {
+        db.createObjectStore(DB_STORE, { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+
+async function putImageInDB(id, dataUrl) {
+  imageCache.set(id, dataUrl);
+  const db = await openImageDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).put({ id, dataUrl });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function getImageFromDB(id) {
+  if (imageCache.has(id)) return imageCache.get(id);
+  const db = await openImageDB();
+  return new Promise(resolve => {
+    const tx = db.transaction(DB_STORE, "readonly");
+    const req = tx.objectStore(DB_STORE).get(id);
+    req.onsuccess = () => {
+      const val = req.result?.dataUrl || null;
+      if (val) imageCache.set(id, val);
+      resolve(val);
+    };
+    req.onerror = () => resolve(null);
+  });
+}
+
+async function deleteImageFromDB(id) {
+  imageCache.delete(id);
+  const db = await openImageDB();
+  return new Promise(resolve => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}
+
+function compressImageFile(file, maxWidth = 1280, quality = 0.84) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / img.width);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function insertImageFile(file) {
+  if (!file || !file.type.startsWith("image/")) return;
+  els.saveStatus.textContent = "Ajout image...";
+  const id = "img_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+  const dataUrl = await compressImageFile(file);
+  await putImageInDB(id, dataUrl);
+
+  const note = getActiveNote();
+  note.imageIds = Array.isArray(note.imageIds) ? note.imageIds : [];
+  note.imageIds.push(id);
+
+  const token = `\n{{img:${id}}}\n`;
+  const start = els.editor.selectionStart;
+  const end = els.editor.selectionEnd;
+  els.editor.setRangeText(token, start, end, "end");
+  onEdit();
+  await renderImageStrip();
+}
+
+/* ---------------- Stockage localStorage des notes ---------------- */
 function loadNotes() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (Array.isArray(raw) && raw.length) return raw;
+    if (Array.isArray(raw) && raw.length) {
+      return raw.map(n => ({ ...n, imageIds: Array.isArray(n.imageIds) ? n.imageIds : [] }));
+    }
   } catch (_) {}
   const initial = [createEmptyNote()];
   try {
@@ -123,9 +218,17 @@ function renderSidebar() {
   els.noteCount.textContent = `${notes.length} note${notes.length > 1 ? "s" : ""}`;
 }
 
-function renderPreview() {
+async function renderPreview() {
   const text = els.editor.value;
-  els.preview.innerHTML = window.marked ? marked.parse(text) : escapeHtml(text);
+  const ids = [...text.matchAll(/\{\{img:(img_[a-z0-9_]+)\}\}/gi)].map(m => m[1]);
+  await Promise.all(ids.map(id => getImageFromDB(id)));
+
+  const preparedText = text.replace(/\{\{img:(img_[a-z0-9_]+)\}\}/gi, (_, id) => {
+    const src = imageCache.get(id);
+    return src ? `\n<img src="${src}" alt="${escapeHtml(id)}" />\n` : ` *[image manquante: ${escapeHtml(id)}]* `;
+  });
+
+  els.preview.innerHTML = window.marked ? marked.parse(preparedText) : escapeHtml(preparedText);
   if (window.renderMathInElement) {
     renderMathInElement(els.preview, {
       delimiters: [
@@ -139,11 +242,70 @@ function renderPreview() {
   els.wordCount.textContent = `${words} mot${words > 1 ? "s" : ""}`;
 }
 
+async function renderImageStrip() {
+  const note = getActiveNote();
+  const ids = Array.isArray(note.imageIds) ? note.imageIds : [];
+  if (!ids.length) {
+    els.imageStrip.style.display = "none";
+    els.imageStrip.innerHTML = "";
+    return;
+  }
+
+  const items = await Promise.all(
+    ids.map(async id => ({ id, src: await getImageFromDB(id) }))
+  );
+  const valid = items.filter(x => x.src);
+  if (!valid.length) {
+    els.imageStrip.style.display = "none";
+    els.imageStrip.innerHTML = "";
+    return;
+  }
+
+  els.imageStrip.style.display = "flex";
+  els.imageStrip.innerHTML = valid
+    .map(
+      ({ id, src }) => `
+        <div class="img-chip" data-img-id="${escapeHtml(id)}" title="Cliquer pour insérer {{img:${escapeHtml(id)}}}">
+          <img src="${src}" alt="${escapeHtml(id)}" />
+          <span>${escapeHtml(id.slice(0, 10))}</span>
+          <button type="button" class="img-del" data-del-id="${escapeHtml(id)}" title="Supprimer l'image">×</button>
+        </div>
+      `
+    )
+    .join("");
+
+  els.imageStrip.querySelectorAll(".img-chip").forEach(chip => {
+    chip.addEventListener("click", e => {
+      if (e.target.closest(".img-del")) return;
+      const token = `{{img:${chip.dataset.imgId}}}`;
+      const s = els.editor.selectionStart;
+      const end = els.editor.selectionEnd;
+      els.editor.setRangeText(token, s, end, "end");
+      onEdit();
+      els.editor.focus();
+    });
+  });
+
+  els.imageStrip.querySelectorAll(".img-del").forEach(btn => {
+    btn.addEventListener("click", async e => {
+      e.stopPropagation();
+      const id = btn.dataset.delId;
+      note.imageIds = (note.imageIds || []).filter(x => x !== id);
+      note.content = note.content.replace(new RegExp(`\\n?\\{\\{img:${id}\\}\\}\\n?`, "g"), "\n");
+      els.editor.value = note.content;
+      await deleteImageFromDB(id);
+      onEdit();
+      await renderImageStrip();
+    });
+  });
+}
+
 function syncEditor() {
   const note = getActiveNote();
   els.noteTitle.value = note.title;
   els.editor.value = note.content;
   renderPreview();
+  renderImageStrip();
 }
 
 function onEdit() {
@@ -156,7 +318,7 @@ function onEdit() {
   scheduleSave();
 }
 
-// Sélection dans l'aperçu -> remplacement dans l'éditeur
+/* ---------------- Sélection dans l'aperçu -> remplacement éditeur ---------------- */
 function capturePreviewSelection() {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
@@ -217,7 +379,7 @@ function wrapWithTemplate(template, selectedWord) {
   return template + selectedWord;
 }
 
-// Séparateur redimensionnable horizontalement
+/* ---------------- Séparateur horizontal redimensionnable ---------------- */
 function setSplitRatio(ratio) {
   const clamped = Math.max(0.18, Math.min(0.82, ratio));
   document.documentElement.style.setProperty("--split-ratio", String(clamped));
@@ -247,8 +409,7 @@ els.splitter.addEventListener("pointermove", e => {
   if (!isDraggingSplit) return;
   const rect = els.panes.getBoundingClientRect();
   if (rect.width <= 0) return;
-  const ratio = (e.clientX - rect.left) / rect.width;
-  setSplitRatio(ratio);
+  setSplitRatio((e.clientX - rect.left) / rect.width);
 });
 
 function stopSplitDrag(e) {
@@ -265,7 +426,7 @@ els.splitter.addEventListener("pointerup", stopSplitDrag);
 els.splitter.addEventListener("pointercancel", stopSplitDrag);
 els.splitter.addEventListener("dblclick", () => setSplitRatio(0.5));
 
-// Événements principaux
+/* ---------------- Événements principaux ---------------- */
 window.addEventListener("beforeunload", () => {
   clearTimeout(saveTimer);
   saveNotes();
@@ -294,7 +455,7 @@ document.querySelectorAll(".seg-btn").forEach(btn => {
   });
 });
 
-document.querySelectorAll(".toolbar button").forEach(btn => {
+document.querySelectorAll(".toolbar button[data-insert]").forEach(btn => {
   btn.addEventListener("click", () => {
     const tpl = btn.dataset.insert;
 
@@ -321,6 +482,58 @@ document.querySelectorAll(".toolbar button").forEach(btn => {
   });
 });
 
+// Ajout image : bouton, Ctrl+V, glisser-déposer
+els.addImgBtn.addEventListener("click", () => els.imgInput.click());
+els.imgInput.addEventListener("change", async e => {
+  const file = e.target.files?.[0];
+  if (file) await insertImageFile(file);
+  e.target.value = "";
+});
+
+els.editor.addEventListener("paste", async e => {
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.type.startsWith("image/")) {
+      e.preventDefault();
+      const file = item.getAsFile();
+      if (file) await insertImageFile(file);
+      break;
+    }
+  }
+});
+
+els.editorPane.addEventListener("dragover", e => {
+  if (e.dataTransfer?.types?.includes("Files")) {
+    e.preventDefault();
+    els.editorPane.classList.add("drag-over");
+  }
+});
+
+els.editorPane.addEventListener("dragleave", () => {
+  els.editorPane.classList.remove("drag-over");
+});
+
+els.editorPane.addEventListener("drop", async e => {
+  els.editorPane.classList.remove("drag-over");
+  const file = [...(e.dataTransfer?.files || [])].find(f => f.type.startsWith("image/"));
+  if (!file) return;
+  e.preventDefault();
+  await insertImageFile(file);
+});
+
+els.copyMd.addEventListener("click", async () => {
+  const note = getActiveNote();
+  try {
+    await navigator.clipboard.writeText(note.content);
+    const prev = els.saveStatus.textContent;
+    els.saveStatus.textContent = "Copié !";
+    setTimeout(() => {
+      els.saveStatus.textContent = prev;
+    }, 1200);
+  } catch (_) {}
+});
+
 els.exportMd.addEventListener("click", () => {
   const note = getActiveNote();
   const blob = new Blob([note.content], { type: "text/markdown;charset=utf-8" });
@@ -340,7 +553,8 @@ els.importMd.addEventListener("change", async e => {
     id: "note-" + Date.now(),
     title: file.name.replace(/\.(md|txt)$/i, ""),
     updatedAt: new Date().toISOString(),
-    content
+    content,
+    imageIds: []
   };
   notes.unshift(note);
   activeId = note.id;
@@ -363,6 +577,10 @@ try {
   savedTheme = localStorage.getItem(THEME_KEY) === "1";
 } catch (_) {}
 applyTheme(savedTheme);
+
+els.themeToggle.addEventListener("click", () => {
+  applyTheme(!document.documentElement.classList.contains("dark"));
+});
 
 initSplitRatio();
 syncEditor();
