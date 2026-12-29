@@ -43,7 +43,8 @@ let activeId = notes[0].id;
 let saveTimer = null;
 let previewSelection = null;
 let dbPromise = null;
-const imageCache = new Map(); // id -> dataURL
+let renderSeq = 0;
+const imageCache = new Map();
 
 /* ---------------- IndexedDB pour les images ---------------- */
 function openImageDB() {
@@ -218,17 +219,57 @@ function renderSidebar() {
   els.noteCount.textContent = `${notes.length} note${notes.length > 1 ? "s" : ""}`;
 }
 
-async function renderPreview() {
-  const text = els.editor.value;
-  const ids = [...text.matchAll(/\{\{img:(img_[a-z0-9_]+)\}\}/gi)].map(m => m[1]);
-  await Promise.all(ids.map(id => getImageFromDB(id)));
+/* ---------------- Rendu Markdown + KaTeX sécurisé ---------------- */
+function protectMathForMarkdown(source) {
+  const blocks = [];
 
-  const preparedText = text.replace(/\{\{img:(img_[a-z0-9_]+)\}\}/gi, (_, id) => {
-    const src = imageCache.get(id);
-    return src ? `\n<img src="${src}" alt="${escapeHtml(id)}" />\n` : ` *[image manquante: ${escapeHtml(id)}]* `;
+  // Protège d'abord les blocs $$...$$ (y compris multilignes)
+  let out = source.replace(/\$\$[\s\S]*?\$\$/g, match => {
+    const idx = blocks.length;
+    blocks.push(match);
+    return `MATHBLOCK${idx}ENDTOKEN`;
   });
 
-  els.preview.innerHTML = window.marked ? marked.parse(preparedText) : escapeHtml(preparedText);
+  // Protège ensuite les formules inline $...$ en évitant les monnaies isolées
+  out = out.replace(/(^|[^\\$])\$(?!\$)([^\n$]+?)\$(?!\$)/g, (match, prefix, expr) => {
+    const idx = blocks.length;
+    blocks.push(`$${expr}$`);
+    return `${prefix}MATHBLOCK${idx}ENDTOKEN`;
+  });
+
+  return { text: out, blocks };
+}
+
+function restoreMathBlocks(html, blocks) {
+  let result = html;
+  blocks.forEach((block, idx) => {
+    result = result.replaceAll(`MATHBLOCK${idx}ENDTOKEN`, block);
+  });
+  return result;
+}
+
+async function renderPreview() {
+  const seq = ++renderSeq;
+  const text = els.editor.value;
+
+  const ids = [...text.matchAll(/\{\{img:(img_[a-z0-9_]+)\}\}/gi)].map(m => m[1]);
+  if (ids.length) {
+    await Promise.all(ids.map(id => getImageFromDB(id)));
+  }
+  if (seq !== renderSeq) return;
+
+  const { text: mathProtected, blocks } = protectMathForMarkdown(text);
+
+  const preparedText = mathProtected.replace(/\{\{img:(img_[a-z0-9_]+)\}\}/gi, (_, id) => {
+    const src = imageCache.get(id);
+    return src
+      ? `\n<img src="${src}" alt="${escapeHtml(id)}" />\n`
+      : ` *[image manquante: ${escapeHtml(id)}]* `;
+  });
+
+  const rawHtml = window.marked ? marked.parse(preparedText) : escapeHtml(preparedText);
+  els.preview.innerHTML = restoreMathBlocks(rawHtml, blocks);
+
   if (window.renderMathInElement) {
     renderMathInElement(els.preview, {
       delimiters: [
@@ -238,6 +279,7 @@ async function renderPreview() {
       throwOnError: false
     });
   }
+
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
   els.wordCount.textContent = `${words} mot${words > 1 ? "s" : ""}`;
 }
@@ -318,7 +360,7 @@ function onEdit() {
   scheduleSave();
 }
 
-/* ---------------- Sélection dans l'aperçu -> remplacement éditeur ---------------- */
+/* ---------------- Sélection aperçu -> remplacement & navigation éditeur ---------------- */
 function capturePreviewSelection() {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
@@ -370,6 +412,7 @@ function findEditorRangeForSelection(editorText, selInfo) {
 
   return { start: bestStart, end: bestStart + target.length };
 }
+
 function getClickedWordOrPhrase(event) {
   const sel = window.getSelection();
   let text = sel ? sel.toString().trim() : "";
@@ -400,24 +443,15 @@ function getClickedWordOrPhrase(event) {
   return text ? { text, approxOffset } : null;
 }
 
-function scrollEditorToIndex(index) {
+function scrollEditorToRange(match) {
+  if (!match) return;
   const value = els.editor.value;
-  const lineIndex = value.slice(0, index).split("\n").length - 1;
+  const lineIndex = value.slice(0, match.start).split("\n").length - 1;
   const totalLines = Math.max(1, value.split("\n").length);
   const lineHeight = parseFloat(getComputedStyle(els.editor).lineHeight) || 20;
 
-  // Positionne le curseur et mémorise aussi la sélection pour la barre d'outils
   els.editor.focus();
-  const targetLine = value.split("\n")[lineIndex] || "";
-  const wordMatch = previewSelection?.text
-    ? findEditorRangeForSelection(value, previewSelection)
-    : null;
-
-  if (wordMatch) {
-    els.editor.setSelectionRange(wordMatch.start, wordMatch.end);
-  } else {
-    els.editor.setSelectionRange(index, Math.min(value.length, index + targetLine.length));
-  }
+  els.editor.setSelectionRange(match.start, match.end);
 
   const targetScrollTop = lineIndex * lineHeight - els.editor.clientHeight * 0.35;
   const maxScroll = Math.max(0, totalLines * lineHeight - els.editor.clientHeight);
@@ -430,10 +464,9 @@ els.preview.addEventListener("dblclick", event => {
 
   previewSelection = info;
   const match = findEditorRangeForSelection(els.editor.value, info);
-  if (!match) return;
-
-  scrollEditorToIndex(match.start);
+  if (match) scrollEditorToRange(match);
 });
+
 function wrapWithTemplate(template, selectedWord) {
   if (template.includes("code")) return template.replace("code", selectedWord);
   if (template.includes("texte")) return template.replace("texte", selectedWord);
@@ -545,7 +578,6 @@ document.querySelectorAll(".toolbar button[data-insert]").forEach(btn => {
   });
 });
 
-// Ajout image : bouton, Ctrl+V, glisser-déposer
 els.addImgBtn.addEventListener("click", () => els.imgInput.click());
 els.imgInput.addEventListener("change", async e => {
   const file = e.target.files?.[0];
