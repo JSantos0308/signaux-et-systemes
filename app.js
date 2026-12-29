@@ -370,7 +370,70 @@ function findEditorRangeForSelection(editorText, selInfo) {
 
   return { start: bestStart, end: bestStart + target.length };
 }
+function getClickedWordOrPhrase(event) {
+  const sel = window.getSelection();
+  let text = sel ? sel.toString().trim() : "";
 
+  if (!text && document.caretRangeFromPoint) {
+    const range = document.caretRangeFromPoint(event.clientX, event.clientY);
+    if (range && range.startContainer.nodeType === Node.TEXT_NODE) {
+      const nodeText = range.startContainer.textContent || "";
+      let start = range.startOffset;
+      let end = range.startOffset;
+      while (start > 0 && /\S/.test(nodeText[start - 1])) start--;
+      while (end < nodeText.length && /\S/.test(nodeText[end])) end++;
+      text = nodeText.slice(start, end).trim();
+    }
+  }
+
+  let approxOffset = 0;
+  if (sel && sel.rangeCount > 0) {
+    const r = sel.getRangeAt(0);
+    if (els.preview.contains(r.commonAncestorContainer)) {
+      const before = document.createRange();
+      before.selectNodeContents(els.preview);
+      before.setEnd(r.startContainer, r.startOffset);
+      approxOffset = before.toString().length;
+    }
+  }
+
+  return text ? { text, approxOffset } : null;
+}
+
+function scrollEditorToIndex(index) {
+  const value = els.editor.value;
+  const lineIndex = value.slice(0, index).split("\n").length - 1;
+  const totalLines = Math.max(1, value.split("\n").length);
+  const lineHeight = parseFloat(getComputedStyle(els.editor).lineHeight) || 20;
+
+  // Positionne le curseur et mémorise aussi la sélection pour la barre d'outils
+  els.editor.focus();
+  const targetLine = value.split("\n")[lineIndex] || "";
+  const wordMatch = previewSelection?.text
+    ? findEditorRangeForSelection(value, previewSelection)
+    : null;
+
+  if (wordMatch) {
+    els.editor.setSelectionRange(wordMatch.start, wordMatch.end);
+  } else {
+    els.editor.setSelectionRange(index, Math.min(value.length, index + targetLine.length));
+  }
+
+  const targetScrollTop = lineIndex * lineHeight - els.editor.clientHeight * 0.35;
+  const maxScroll = Math.max(0, totalLines * lineHeight - els.editor.clientHeight);
+  els.editor.scrollTop = Math.max(0, Math.min(maxScroll, targetScrollTop));
+}
+
+els.preview.addEventListener("dblclick", event => {
+  const info = getClickedWordOrPhrase(event);
+  if (!info) return;
+
+  previewSelection = info;
+  const match = findEditorRangeForSelection(els.editor.value, info);
+  if (!match) return;
+
+  scrollEditorToIndex(match.start);
+});
 function wrapWithTemplate(template, selectedWord) {
   if (template.includes("code")) return template.replace("code", selectedWord);
   if (template.includes("texte")) return template.replace("texte", selectedWord);
