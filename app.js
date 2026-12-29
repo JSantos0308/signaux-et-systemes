@@ -219,7 +219,7 @@ function renderSidebar() {
   els.noteCount.textContent = `${notes.length} note${notes.length > 1 ? "s" : ""}`;
 }
 
-/* ---------------- Rendu Markdown + KaTeX sécurisé ---------------- */
+/* ---------------- Rendu Markdown + KaTeX + SVG sécurisés ---------------- */
 function protectMathForMarkdown(source) {
   const blocks = [];
 
@@ -248,6 +248,26 @@ function restoreMathBlocks(html, blocks) {
   return result;
 }
 
+function protectSvgForMarkdown(source) {
+  const svgs = [];
+  const text = source.replace(/<svg\b[\s\S]*?<\/svg>/gi, match => {
+    const idx = svgs.length;
+    svgs.push(match);
+    return `\n\nSVGBLOCK${idx}ENDTOKEN\n\n`;
+  });
+  return { text, svgs };
+}
+
+function restoreSvgBlocks(html, svgs) {
+  let out = html;
+  svgs.forEach((svg, idx) => {
+    const wrapper = `<div class="svg-block">${svg}</div>`;
+    out = out.replaceAll(`<p>SVGBLOCK${idx}ENDTOKEN</p>`, wrapper);
+    out = out.replaceAll(`SVGBLOCK${idx}ENDTOKEN`, wrapper);
+  });
+  return out;
+}
+
 async function renderPreview() {
   const seq = ++renderSeq;
   const text = els.editor.value;
@@ -259,8 +279,9 @@ async function renderPreview() {
   if (seq !== renderSeq) return;
 
   const { text: mathProtected, blocks } = protectMathForMarkdown(text);
+  const { text: svgProtected, svgs } = protectSvgForMarkdown(mathProtected);
 
-  const preparedText = mathProtected.replace(/\{\{img:(img_[a-z0-9_]+)\}\}/gi, (_, id) => {
+  const preparedText = svgProtected.replace(/\{\{img:(img_[a-z0-9_]+)\}\}/gi, (_, id) => {
     const src = imageCache.get(id);
     return src
       ? `\n<img src="${src}" alt="${escapeHtml(id)}" />\n`
@@ -268,7 +289,8 @@ async function renderPreview() {
   });
 
   const rawHtml = window.marked ? marked.parse(preparedText) : escapeHtml(preparedText);
-  els.preview.innerHTML = restoreMathBlocks(rawHtml, blocks);
+  const restoredHtml = restoreSvgBlocks(restoreMathBlocks(rawHtml, blocks), svgs);
+  els.preview.innerHTML = restoredHtml;
 
   if (window.renderMathInElement) {
     renderMathInElement(els.preview, {
